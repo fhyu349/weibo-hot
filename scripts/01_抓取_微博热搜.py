@@ -4,7 +4,7 @@
 
 数据源：https://weibo.com/ajax/side/hotSearch（免 key，带 UA + Referer 即可）
 一次快照一行：t = 抓取时间，items = {"f": 列名, "rows": [[...], ...]}，
-字段与接口一一对应，不做裁剪。只保留最近 30 天，旧数据每次跑完就删。
+字段与接口一一对应，不做裁剪。只保留最近 15 天，旧数据每次跑完就删。
 
 环境变量：
     SUPABASE_URL / SUPABASE_SERVICE_KEY
@@ -44,7 +44,7 @@ FIELDS = ["rank", "word", "note", "word_scheme", "url",
           "heat_raw", "heat_text", "label", "flag", "is_topic"]
 
 TABLE = "weibo_snapshots"
-RETENTION_DAYS = 30
+RETENTION_DAYS = 15
 
 SB_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
 SB_KEY = os.environ.get("SUPABASE_SERVICE_KEY", "")
