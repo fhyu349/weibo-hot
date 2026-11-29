@@ -1,0 +1,45 @@
+name: 每小时抓取微博热搜
+
+on:
+  schedule:
+    # 每小时第 5 分钟（UTC）。微博热搜按小时更新，留 5 分钟让榜单落定。
+    - cron: "5 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: weibo-hourly
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 抓取并落盘
+        run: python "scripts/01_抓取_微博热搜.py" --repo-dir .
+
+      - name: 提交（无变化则跳过）
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data
+          if git diff --cached --quiet; then
+            echo "无变化，跳过提交"
+            exit 0
+          fi
+          git commit -m "data: 微博热搜 $(date -u +%Y-%m-%dT%H)"
+          for i in 1 2 3; do
+            git push && break
+            echo "push 失败，重试第 $i 次"; sleep 5
+          done
