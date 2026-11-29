@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""抓取微博热搜主榜，按天归档，滚动保留 30 天。
+"""抓取微博热搜主榜，每 10 分钟一次，按天追加，滚动保留 30 天。
 
 数据源：微博站内接口 https://weibo.com/ajax/side/hotSearch
   免 key，带普通浏览器 UA + Referer 即可；只取 data.realtime（主榜，约 50 条），
   不取 hotgov/hotgovs（置顶要闻）与文娱等子榜，广告位跳过。
 
-落盘：
-  data/daily/YYYY-MM-DD.json   当天所有整点快照（同一小时重复跑会覆盖，不重复累积）
-  data/latest.json             最新一次快照，方便一次请求拿当前榜
-  data/index.json              窗口内有哪些天
+落盘（追加写，git 只存增量）：
+  data/snapshots/YYYY-MM-DD.jsonl  一行一个快照
+  data/latest.json                 最新一次（页面/程序快速取当前榜）
+  data/index.json                  窗口内有哪些天
+
+每行只存 6 个必要字段，其余（搜索链接、备注）都能从词推出来：
+  t                            快照时间（UTC，ISO）
+  items[[rank, word, word_scheme, heat_raw, label, is_topic], ...]
+
+同一 10 分钟桶内重复运行会覆盖该行，不会重复追加。
 
 用法：
   python scripts/01_抓取_微博热搜.py --repo-dir .
@@ -23,9 +29,8 @@ import json
 import sys
 import time
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import quote
 
 for _s in (sys.stdout, sys.stderr):
     try:
@@ -45,7 +50,7 @@ HEADERS = {
 WINDOW_DAYS = 30
 
 
-def fetch(retries: int = 4, timeout: int = 20) -> list[dict]:
+def fetch(retries: int = 4, timeout: int = 20) -> list[list]:
     last = None
     for attempt in range(retries):
         try:
@@ -63,9 +68,10 @@ def fetch(retries: int = 4, timeout: int = 20) -> list[dict]:
     raise SystemExit(f"抓取失败：{last}")
 
 
-def parse(payload: dict) -> list[dict]:
+def parse(payload: dict) -> list[list]:
+    """归一化成紧凑数组：[名次, 词, 话题形式, 热度, 标签, 是否话题]。"""
     body = payload.get("data") or {}
-    rows: list[dict] = []
+    rows: list[list] = []
     seen: set[str] = set()
     rank = 0
     for item in body.get("realtime") or []:
@@ -82,34 +88,27 @@ def parse(payload: dict) -> list[dict]:
             heat = 0
         scheme = (item.get("word_scheme") or item.get("note") or word).strip()
         rank += 1
-        rows.append({
-            "rank": rank,
-            "word": word,
-            "word_scheme": scheme,
-            "note": (item.get("note") or "").strip(),
-            "url": "https://s.weibo.com/weibo?q=" + quote(scheme or word, safe=""),
-            "heat_raw": heat,
-            "heat_text": heat_text(heat),
-            "label": (item.get("label_name") or item.get("icon_desc") or "").strip(),
-            "flag": int(item.get("flag") or 0),
-            "is_topic": 1 if (str(scheme).startswith("#") or item.get("topic_flag")) else 0,
-        })
+        rows.append([
+            rank,
+            word,
+            scheme,
+            heat,
+            (item.get("label_name") or item.get("icon_desc") or "").strip(),
+            1 if (str(scheme).startswith("#") or item.get("topic_flag")) else 0,
+        ])
         seen.add(word)
     if not rows:
         raise RuntimeError("接口返回空榜单")
     return rows
 
 
-def heat_text(n: int) -> str:
-    if n >= 100_000_000:
-        return f"{n / 100_000_000:.1f}亿"
-    if n >= 10_000:
-        return f"{n / 10_000:.1f}万"
-    return str(n)
+def bucket_of(ts: datetime) -> str:
+    """10 分钟桶，用于同一桶内重复运行去重。"""
+    return ts.strftime("%Y-%m-%dT%H:") + f"{ts.minute // 10}0"
 
 
-def prune(daily_dir: Path, keep: int = WINDOW_DAYS) -> list[str]:
-    files = sorted(daily_dir.glob("*.json"))
+def prune(snap_dir: Path, keep: int = WINDOW_DAYS) -> list[str]:
+    files = sorted(snap_dir.glob("*.jsonl"))
     removed = []
     for old in files[:-keep] if len(files) > keep else []:
         old.unlink()
@@ -125,50 +124,57 @@ def main() -> int:
     args = ap.parse_args()
 
     repo = Path(args.repo_dir).resolve()
-    daily_dir = repo / "data" / "daily"
+    snap_dir = repo / "data" / "snapshots"
     now = datetime.now(timezone.utc)
     captured_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    hour = captured_at[:13]                # 2026-11-29T14
+    bucket = bucket_of(now)
     day = captured_at[:10]
 
-    rows = fetch()
-    print(f"抓取微博热搜 @ {captured_at}：{len(rows)} 条")
-    print("Top5：" + "，".join(f"{r['rank']}.{r['word']}({r['heat_text']})" for r in rows[:5]))
+    items = fetch()
+    print(f"抓取微博热搜 @ {captured_at}：{len(items)} 条")
+    print("Top5：" + "，".join(f"{r[0]}.{r[1]}({r[3]:,})" for r in items[:5]))
 
-    snapshot = {"hour": hour, "captured_at": captured_at, "count": len(rows), "items": rows}
     if args.dry_run:
         print("dry-run，不写文件")
         return 0
 
-    daily_dir.mkdir(parents=True, exist_ok=True)
-    target = daily_dir / f"{day}.json"
-    if target.exists():
-        doc = json.loads(target.read_text(encoding="utf-8"))
-        snaps = [s for s in (doc.get("snapshots") or []) if s.get("hour") != hour]
-    else:
-        doc = {"date": day, "source": {"api": API, "page": "https://s.weibo.com/top/summary"}}
-        snaps = []
-    snaps.append(snapshot)
-    snaps.sort(key=lambda s: s.get("hour") or "")
-    doc["snapshots"] = snaps
-    doc["updated_at"] = captured_at
-    target.write_text(json.dumps(doc, ensure_ascii=False, separators=(",", ":")),
-                      encoding="utf-8", newline="\n")
-    print(f"写入 data/daily/{day}.json（当天第 {len(snaps)} 个整点快照）")
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    target = snap_dir / f"{day}.jsonl"
+    line = json.dumps({"t": captured_at, "b": bucket, "items": items},
+                      ensure_ascii=False, separators=(",", ":"))
 
-    removed = prune(daily_dir, args.window)
+    kept: list[str] = []
+    if target.exists():
+        for raw in target.read_text(encoding="utf-8").splitlines():
+            if not raw.strip():
+                continue
+            try:
+                if json.loads(raw).get("b") == bucket:
+                    continue          # 同一 10 分钟桶，覆盖
+            except Exception:  # noqa: BLE001
+                pass
+            kept.append(raw)
+    kept.append(line)
+    target.write_text("\n".join(kept) + "\n", encoding="utf-8", newline="\n")
+    print(f"追加 data/snapshots/{day}.jsonl（当天第 {len(kept)} 个快照）")
+
+    removed = prune(snap_dir, args.window)
     if removed:
         print("滚出窗口，删除：" + ", ".join(removed))
 
-    latest = {"date": day, **snapshot}
     (repo / "data" / "latest.json").write_text(
-        json.dumps(latest, ensure_ascii=False, separators=(",", ":")), encoding="utf-8", newline="\n")
+        json.dumps({"date": day, "captured_at": captured_at, "bucket": bucket,
+                    "count": len(items), "items": items},
+                   ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8", newline="\n")
 
-    dates = sorted(p.stem for p in daily_dir.glob("*.json"))
-    index = {"updated_at": captured_at, "window_days": args.window,
-             "latest": dates[-1] if dates else None, "count": len(dates), "dates": dates}
+    dates = sorted(p.stem for p in snap_dir.glob("*.jsonl"))
     (repo / "data" / "index.json").write_text(
-        json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
+        json.dumps({"updated_at": captured_at, "window_days": args.window,
+                    "latest": dates[-1] if dates else None,
+                    "count": len(dates), "dates": dates},
+                   ensure_ascii=False, indent=2),
+        encoding="utf-8", newline="\n")
     print(f"窗口内 {len(dates)} 天：{dates[0]} → {dates[-1]}")
     return 0
 
