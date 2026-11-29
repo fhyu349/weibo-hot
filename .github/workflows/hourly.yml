@@ -1,9 +1,9 @@
-name: 每十分钟抓取微博热搜
+name: 每小时抓取微博热搜
 
 on:
   schedule:
-    # 每 10 分钟采样一次，折算上榜段时信息更完整
-    - cron: "*/10 * * * *"
+    # 每小时第 5 分钟（UTC）。采样太密对存储不划算，小时级足够还原上榜段。
+    - cron: "5 * * * *"
   workflow_dispatch: {}
 
 concurrency:
