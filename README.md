@@ -1,7 +1,7 @@
-# 微博热搜每小时快照
+# 微博热搜十分钟快照
 
-每小时第 5 分钟由 GitHub Actions 抓一次微博热搜主榜，
-按天归档，滚动保留最近 **30 天**。跟你的电脑开不开机无关。
+每 10 分钟由 GitHub Actions 抓一次微博热搜主榜，
+按天追加，滚动保留最近 **30 天**。跟你的电脑开不开机无关。
 
 ## 数据源
 
@@ -15,45 +15,34 @@ GET https://weibo.com/ajax/side/hotSearch
 ## 目录
 
 ```
-data/daily/YYYY-MM-DD.json   当天所有整点快照
-data/latest.json             最新一次快照
-data/index.json              窗口内有哪些天
-scripts/01_抓取_微博热搜.py    抓取脚本，本地也能跑
-.github/workflows/hourly.yml 每小时定时任务
+data/snapshots/YYYY-MM-DD.jsonl  当天快照，一行一个（追加写）
+data/latest.json                 最新一次快照
+data/index.json                  窗口内有哪些天
+scripts/01_抓取_微博热搜.py        抓取脚本，本地也能跑
+.github/workflows/hourly.yml     每 10 分钟定时任务
 ```
 
-一天一个文件，里面放 24 个整点快照，避免 hourly 目录攒出几百个碎文件。
-同一小时重复跑会覆盖该小时，不会重复累积。
+一天一个 JSONL，一行一个快照；追加写让 git 只存增量。
+同一 10 分钟桶内重复跑会覆盖该行，不会重复累积。
+每行只存 6 个必要字段，搜索链接和备注都能从词推出来。
 
-## 单日文件结构
+## 快照行结构
+
+`data/snapshots/YYYY-MM-DD.jsonl` 每行：
 
 ```jsonc
 {
-  "date": "2026-11-29",
-  "updated_at": "2026-11-29T14:05:12Z",
-  "snapshots": [
-    {
-      "hour": "2026-11-29T14",
-      "captured_at": "2026-11-29T14:05:12Z",
-      "count": 50,
-      "items": [
-        {
-          "rank": 1,                 // 主榜名次，从 1 开始
-          "word": "热搜词",           // 去掉首尾 # 的词
-          "word_scheme": "#热搜词#",   // 原始话题形式
-          "note": "",
-          "url": "https://s.weibo.com/weibo?q=...",
-          "heat_raw": 1234567,       // 热度原始值
-          "heat_text": "123.5万",     // 展示用
-          "label": "热",              // 标签：热/新/沸…
-          "flag": 0,
-          "is_topic": 1              // 是否话题
-        }
-      ]
-    }
+  "t": "2026-11-29T14:30:13Z",   // 抓取时间（UTC）
+  "b": "2026-11-29T14:30",       // 10 分钟桶，同桶重复运行会覆盖
+  "items": [
+    [1, "热搜词", "#热搜词#", 1151077, "热", 1]
+    // 名次, 词, 话题形式, 热度原值, 标签, 是否话题
   ]
 }
 ```
+
+搜索链接可由 `word_scheme` 推出来：
+`https://s.weibo.com/weibo?q=<urlencode(word_scheme)>`。
 
 ## 本地运行
 
