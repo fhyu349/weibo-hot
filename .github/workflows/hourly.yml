@@ -2,13 +2,9 @@ name: 每十分钟抓取微博热搜
 
 on:
   schedule:
-    # 每 10 分钟一次（UTC）。微博热搜按小时更新，但 10 分钟采样能更细地
-    # 还原词条的升降与留存，折算成"上榜段"时信息更完整。
+    # 每 10 分钟采样一次，折算上榜段时信息更完整
     - cron: "*/10 * * * *"
   workflow_dispatch: {}
-
-permissions:
-  contents: write
 
 concurrency:
   group: weibo-hourly
@@ -17,7 +13,7 @@ concurrency:
 jobs:
   snapshot:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,20 +23,9 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: 抓取并落盘
-        run: python "scripts/01_抓取_微博热搜.py" --repo-dir .
-
-      - name: 提交（无变化则跳过）
-        run: |
-          git config user.name  "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data
-          if git diff --cached --quiet; then
-            echo "无变化，跳过提交"
-            exit 0
-          fi
-          git commit -m "data: 微博热搜 $(date -u +%Y-%m-%dT%H:%M)"
-          for i in 1 2 3; do
-            git push && break
-            echo "push 失败，重试第 $i 次"; sleep 5
-          done
+      - name: 抓取并写入 Supabase
+        # 数据不落仓库，直接写云数据库；脚本自己清理 30 天前的数据。
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: python "scripts/01_抓取_微博热搜.py"
