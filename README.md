@@ -1,6 +1,6 @@
 # 微博热搜 · 采集
 
-每 10 分钟由 GitHub Actions 抓一次微博热搜主榜，
+每小时由 GitHub Actions 抓一次微博热搜主榜，
 **数据直接写进 Supabase**（不落仓库）。仓库只存代码。
 
 ## 数据源
@@ -16,7 +16,7 @@ GET https://weibo.com/ajax/side/hotSearch
 
 ```
 scripts/01_抓取_微博热搜.py        抓取 + 写 Supabase + 清理 30 天前数据
-.github/workflows/hourly.yml      每 10 分钟的定时任务
+.github/workflows/hourly.yml      每小时的定时任务
 ```
 
 ## 数据存在哪
@@ -30,7 +30,7 @@ Supabase 表 `weibo_snapshots`，一次快照一行：
 
 列顺序：`rank, word, note, word_scheme, url, heat_raw, heat_text, label, flag, is_topic`。
 
-只保留最近 **30 天**，脚本每次跑完自动删除更早的快照。
+只保留最近 **15 天**，脚本每次跑完自动删除更早的快照。
 
 ## 运行时需要的密钥
 
