@@ -31,6 +31,7 @@ import time
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 for _s in (sys.stdout, sys.stderr):
     try:
@@ -68,8 +69,13 @@ def fetch(retries: int = 4, timeout: int = 20) -> list[list]:
     raise SystemExit(f"抓取失败：{last}")
 
 
+# 每行 items 的列顺序，与接口字段一一对应（紧凑数组，省掉重复的键名）
+FIELDS = ["rank", "word", "note", "word_scheme", "url",
+          "heat_raw", "heat_text", "label", "flag", "is_topic"]
+
+
 def parse(payload: dict) -> list[list]:
-    """归一化成紧凑数组：[名次, 词, 话题形式, 热度, 标签, 是否话题]。"""
+    """归一化成一维数组，列顺序见 FIELDS。"""
     body = payload.get("data") or {}
     rows: list[list] = []
     seen: set[str] = set()
@@ -89,17 +95,29 @@ def parse(payload: dict) -> list[list]:
         scheme = (item.get("word_scheme") or item.get("note") or word).strip()
         rank += 1
         rows.append([
-            rank,
-            word,
-            scheme,
-            heat,
+            rank,                                             # 名次
+            word,                                             # 词（去掉首尾 #）
+            (item.get("note") or "").strip(),                 # 备注
+            scheme,                                           # 话题形式
+            "https://s.weibo.com/weibo?q=" + quote(scheme or word, safe=""),
+            heat,                                             # 热度原值
+            heat_text(heat),                                  # 热度展示
             (item.get("label_name") or item.get("icon_desc") or "").strip(),
+            int(item.get("flag") or 0),
             1 if (str(scheme).startswith("#") or item.get("topic_flag")) else 0,
         ])
         seen.add(word)
     if not rows:
         raise RuntimeError("接口返回空榜单")
     return rows
+
+
+def heat_text(n: int) -> str:
+    if n >= 100_000_000:
+        return f"{n / 100_000_000:.1f}亿"
+    if n >= 10_000:
+        return f"{n / 10_000:.1f}万"
+    return str(n)
 
 
 def bucket_of(ts: datetime) -> str:
@@ -132,7 +150,7 @@ def main() -> int:
 
     items = fetch()
     print(f"抓取微博热搜 @ {captured_at}：{len(items)} 条")
-    print("Top5：" + "，".join(f"{r[0]}.{r[1]}({r[3]:,})" for r in items[:5]))
+    print("Top5：" + "，".join(f"{r[0]}.{r[1]}({r[5]:,})" for r in items[:5]))
 
     if args.dry_run:
         print("dry-run，不写文件")
@@ -140,7 +158,7 @@ def main() -> int:
 
     snap_dir.mkdir(parents=True, exist_ok=True)
     target = snap_dir / f"{day}.jsonl"
-    line = json.dumps({"t": captured_at, "b": bucket, "items": items},
+    line = json.dumps({"t": captured_at, "b": bucket, "f": FIELDS, "items": items},
                       ensure_ascii=False, separators=(",", ":"))
 
     kept: list[str] = []
@@ -164,7 +182,7 @@ def main() -> int:
 
     (repo / "data" / "latest.json").write_text(
         json.dumps({"date": day, "captured_at": captured_at, "bucket": bucket,
-                    "count": len(items), "items": items},
+                    "f": FIELDS, "count": len(items), "items": items},
                    ensure_ascii=False, separators=(",", ":")),
         encoding="utf-8", newline="\n")
 
