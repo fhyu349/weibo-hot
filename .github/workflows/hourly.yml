@@ -1,13 +1,15 @@
-name: 每小时抓取微博热搜
+name: 每 10 分钟抓取微博热搜（GitHub 兜底）
 
 on:
   schedule:
-    # 每小时第 5 分钟（UTC）。采样太密对存储不划算，小时级足够还原上榜段。
-    - cron: "5 * * * *"
+    # 主采样已经迁到 Supabase pg_cron（supabase/01_weibo_cron.sql）。
+    # 这里保留 10 分钟一轮作为兜底；pg_cron 跑稳后可以删掉 schedule，
+    # 只留 workflow_dispatch 手动补采，避免双跑重复计数。
+    - cron: "*/10 * * * *"
   workflow_dispatch: {}
 
 concurrency:
-  group: weibo-hourly
+  group: weibo-hot-10m
   cancel-in-progress: false
 
 jobs:
@@ -24,7 +26,7 @@ jobs:
           python-version: "3.12"
 
       - name: 抓取并写入 Supabase
-        # 数据不落仓库，直接写云数据库；脚本自己清理 30 天前的数据。
+        # 数据不落仓库，直接写云数据库；脚本自己清理 15 天前的快照。
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
