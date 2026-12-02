@@ -125,6 +125,16 @@ select cron.schedule('weibo-fetch',   '*/10 * * * *',   $$select public.weibo_fe
 select cron.schedule('weibo-ingest',  '1-59/10 * * * *', $$select public.weibo_ingest();$$);
 select cron.schedule('weibo-cleanup', '15 0 * * *',     $$select public.weibo_cleanup();$$);
 
+-- 安全加固：函数默认对 PUBLIC 可执行，anon 键拿到后能反复触发抓取/清理。
+-- cron 以 definer（postgres）运行，不受影响；本机只需要 SELECT 快照。
+-- 如果你已经执行过上面的 SQL，只需单独执行这一段即可。
+revoke execute on function public.weibo_fetch()   from public, anon, authenticated;
+revoke execute on function public.weibo_ingest()  from public, anon, authenticated;
+revoke execute on function public.weibo_cleanup() from public, anon, authenticated;
+grant execute on function public.weibo_fetch()   to service_role;
+grant execute on function public.weibo_ingest()  to service_role;
+grant execute on function public.weibo_cleanup() to service_role;
+
 -- 查看任务与最近一次抓取
 -- select jobid, jobname, schedule, active from cron.job order by jobid;
 -- select id, request_id, requested_at, processed from public.weibo_fetch_log order by id desc limit 5;
